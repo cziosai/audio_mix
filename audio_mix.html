@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="=zh">
+<header class="header">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>易玩音频混合</title>
+</header>
+
+<body>
+    <div id="files_input">
+        <input id="audio_file0" type="file" name="audio_file0">
+        偏移<input id="audio_file_offset0" type="number" value="0">个样本<br />
+		
+		<input id="audio_file1" type="file" name="audio_file1">
+        偏移<input id="audio_file_offset1" type="number" value="0">个样本<br />
+		
+		<input id="audio_file2" type="file" name="audio_file2">
+        偏移<input id="audio_file_offset2" type="number" value="0">个样本<br />
+		
+		<input id="audio_file3" type="file" name="audio_file3">
+        偏移<input id="audio_file_offset3" type="number" value="0">个样本<br />
+    </div>
+	
+	<div>
+        <br /><input id="add_input" type="button" value="添加音频输入选项" onclick="addInput()"><br />
+    </div>
+	<div>
+		<h id="percent"></h><br />
+        <input id="add_to_one_buffer" type="button" value="混合为一个音频" onclick="addToBuffer()">
+		<input id="play" type="button" value="播放" onclick="play()">
+		<input id="download_file" type="button" value="下载文件" onclick="downloadMixFile()">
+    </div>
+
+    <script>
+		var filesInputNum = 4;
+		var filesOffset = new Array();
+		var bufferArray = new Array();
+        var arrayBuffer = new ArrayBuffer(0);
+		var audioArrayBuffer = new Float32Array();
+		var audioCtx = new AudioContext();
+		
+        window.onload = function () {
+			document.getElementById("download_file").disabled = true;
+			document.getElementById("play").disabled = true;
+        }
+		
+		function reset(){
+			filesInputNum = 4;
+			filesOffset = new Array();
+			bufferArray = new Array();
+			arrayBuffer = new ArrayBuffer(0);
+		}
+
+		function bubbleSort(arr) {
+			const len = arr.length;
+			for (let i = 0; i < len - 1; i++) {
+				for (let j = 0; j < len - 1 - i; j++) {
+					if (arr[j].fileSize > arr[j + 1].fileSize) {
+						[arr[j], arr[j + 1]] = [arr[j + 1], arr[j]]; // ES6解构交换
+					}
+				}
+			}
+			return arr;
+		}
+
+		
+		function addInput() {
+			var str = '<input id="audio_file'+ filesInputNum +'" type="file" name="audio_file'+ filesInputNum +'">偏移<input id="audio_file_offset'+ filesInputNum +'" type="number" value="0">个样本<br />';
+			document.getElementById('files_input').insertAdjacentHTML('beforeend', str);
+			filesInputNum++;
+		}
+		
+		function addToBuffer() {
+			document.getElementById("download_file").disabled = true;
+			document.getElementById('percent').innerHTML = "";
+			var job = 0;
+			var validFiles = new Array();
+			for(var i = 0; i < filesInputNum; i++){
+				var fileInput = document.getElementById('audio_file' + i);
+				if(fileInput.files.length == 0){
+					continue;
+				}
+				var obj = {index: i,file: fileInput.files[0]};
+				validFiles.push(obj);
+			}
+			
+			if(validFiles.length == 0){
+				document.getElementById('percent').innerHTML = '<span style="color:red">没有音频文件输入</span>';
+				setTimeout(() => {
+					document.getElementById('percent').innerHTML = "";
+				}, 1200);
+				return;
+			}
+			
+			for(var i = 0; i < validFiles.length; i++){
+				const num = validFiles[i].index;
+                var reader = new FileReader();
+                reader.onload = function (event) {
+					var audioCtx = new AudioContext();
+					audioCtx.decodeAudioData(event.target.result,
+						function(buffer) {
+							var channels = buffer.numberOfChannels;
+							var len = buffer.length * 2;
+							let samples = new Float32Array(len);
+							var j = 0;
+							for(var i = 0; i < buffer.length; i++){
+								if(channels < 2){
+									var sps1 = buffer.getChannelData(0);
+									samples[j] = sps1[i]
+									samples[j + 1] = sps1[i];
+								}else{
+									var sps1 = buffer.getChannelData(0);
+									var sps2 = buffer.getChannelData(1);
+									samples[j] = sps1[i];
+									samples[j + 1] = sps2[i];
+								}
+								j += 2;;
+							}
+						
+							var offset = document.getElementById("audio_file_offset" + num).value;
+							offset *= 2;
+							const info = 
+							{
+								buffer: samples,
+								length: len,
+								channels: buffer.numberOfChannels,
+								sampleRate: buffer.sampleRate,
+								offset: offset,
+								fileSize: offset + len
+							}
+							bufferArray.push(info);
+							job++;
+							if(job == validFiles.length){
+								console.log("全部文件读取完成.");
+								bubbleSort(bufferArray);
+								createMixFile();
+								reset();
+							}
+						},
+						function(e) {
+							throw "Error with decoding audio data" + e.err
+					});
+                };
+                reader.readAsArrayBuffer(validFiles[i].file);
+			}
+		}
+		
+		function createMixFile() {
+			if(bufferArray.length == 0){
+				return;
+			}
+			if(bufferArray.length == 1){
+				audioArrayBuffer = new Float32Array(bufferArray[0].fileSize);
+				for(var i = 0; i < bufferArray[0].fileSize; i++){
+					if(i >= bufferArray[0].offset){
+						audioArrayBuffer[i] = bufferArray[0].buffer[i];
+					}else{
+						audioArrayBuffer[i] = -1.0;
+					}
+				}
+				console.log("audio buffer create succesed, length:" + audioArrayBuffer.length);
+				document.getElementById("play").disabled = false;
+				document.getElementById("download_file").disabled = false;
+				return;
+			}
+
+			var info = 
+			{
+				buffer: new Float32Array(0),
+				length: 0,
+				channels: 2,
+				sampleRate: 48000,
+				offset: 0,
+				fileSize: 0
+			}
+			
+			for(var i = 0; i < bufferArray.length; i++){
+				document.getElementById('percent').innerHTML = "已写入:" + (i + 1) + "个文件";
+				var samples = mixAudio(info, bufferArray[i]);
+				info = 
+				{
+					buffer: samples,
+					length: samples.length,
+					channels: 2,
+					sampleRate: 48000,
+					offset: 0,
+					fileSize: samples.length
+				}
+				
+			}
+			audioArrayBuffer = info.buffer;
+			console.log("mix " + bufferArray.length + " audio buffer succesed, length:" + audioArrayBuffer.length);
+			document.getElementById("play").disabled = false;
+			document.getElementById("download_file").disabled = false;
+		}
+		
+		
+		function mixAudio(info1, info2){
+			var maxSize = info1.fileSize > info2.fileSize ? info1.fileSize : info2.fileSize;
+			var samples = new Float32Array(maxSize);
+			
+			for(var i = 0; i < maxSize; i++){
+				if(i >= info1.offset && i < info1.fileSize){
+					samples[i] = info1.buffer[i - info1.offset];
+				}else{
+					samples[i] = -1.0;
+				}
+			}
+			
+			for(var i = info2.offset; i < info2.fileSize; i++){
+				if(i >= info1.offset && i < info1.fileSize){
+					var int64num1 = samples[i] + 1.0;
+					var int64num2 = info2.buffer[i - info2.offset] + 1.0;
+					var int64num = (int64num1 + int64num2) - ((int64num1 * int64num2)/ 2.0);
+					samples[i] = int64num - 1.0;
+				}else{
+					samples[i] = info2.buffer[i - info2.offset];
+				}
+			}
+			
+			return samples;
+			
+        }
+		
+		function play() { 
+			if(audioArrayBuffer.length <= 0){
+				return;
+			}
+			const samples = audioArrayBuffer;
+			audioCtx.close();
+            audioCtx = new AudioContext();
+
+            const buffer = new AudioBuffer({
+                numberOfChannels: 2,
+                length: samples.length / 2,
+                sampleRate: audioCtx.sampleRate,
+            });
+
+            var channelLeft = buffer.getChannelData(0);
+            var channelRight = buffer.getChannelData(1);
+            // Convert from interleaved buffer format to planar buffer
+            // by writing right into appropriate channel buffers
+            var j = 0;
+            for (var i = 0; i < samples.length; i += 2) {
+                channelLeft[j] = samples[i];
+                channelRight[j] = samples[i + 1];
+                j++;
+            }
+
+            // Get an AudioBufferSourceNode.
+            // This is the AudioNode to use when we want to play an AudioBuffer
+            const source = audioCtx.createBufferSource();
+            // Set the buffer in the AudioBufferSourceNode
+            source.buffer = buffer;
+            // Connect the AudioBufferSourceNode to the
+            // destination so we can hear the sound
+            source.connect(audioCtx.destination);
+            // start the source playing
+            source.start();
+            source.onended = () => {
+                console.log("Audio play finished.");
+            };
+        }
+		
+		function arrayBufferToWav(arrayBuffer, bitsPerSample, sampleRate, numChannels) {
+            const wavHeader = new Uint8Array(44);
+
+            // 设置文件类型为Wav
+            wavHeader.set([82, 73, 70, 70], 0); // RIFF
+            // 设置文件大小
+            var fileSize = 36 + arrayBuffer.byteLength;
+            wavHeader.set([(fileSize & 255), (fileSize >> 8) & 255, (fileSize >> 16) & 255, (fileSize >> 24) & 255], 4); // File size
+            // 设置文件格式为Wav
+            wavHeader.set([87, 65, 86, 69], 8); // WAVE
+            // 设置音频格式为PCM
+            wavHeader.set([102, 109, 116, 32], 12); // fmt 
+
+            var wFormatTag = 1; // 音频格式,WAVE_FORMAT_PCM...
+            var wBitsPerSample = bitsPerSample; // 采样位数,多为8或16或32
+            var nChannels = numChannels; // 声道数
+            var nSamplesPerSec = sampleRate; // 采样率,通常11025,8000,22050,44100
+            var nAvgBytesPerSec = (nSamplesPerSec * nChannels * wBitsPerSample) / 8; // 每秒数据字节数 (nSamplesPerSec * nChannels * wBitsPerSample) / 8
+            var nBlockAlign = (nChannels * wBitsPerSample) / 8; // 数据块对齐,(nChannels * wBitsPerSample) / 8
+            var cbSize = 0; // 额外信息的大小，PCM格式会忽略该值
+
+            // WaveFormatSize
+            wavHeader.set([16, 0, 0, 0], 16); // // 格式块内容长度
+            // wFormatTag
+            wavHeader.set([1, 0], 20); // AudioFormat
+            // Num Channels 
+            wavHeader.set([(numChannels & 255), (numChannels >> 8) & 255], 22); // nChannels
+            // Sample Rate
+            wavHeader.set([(nSamplesPerSec & 255), (nSamplesPerSec >> 8) & 255, (nSamplesPerSec >> 16) & 255, (nSamplesPerSec >> 24) & 255], 24); // nSamplesPerSec
+            // nAvgBytesPerSec
+            wavHeader.set([(nAvgBytesPerSec & 255), (nAvgBytesPerSec >> 8) & 255, (nAvgBytesPerSec >> 16) & 255, (nAvgBytesPerSec >> 24) & 255], 28); // nAvgBytesPerSec
+            // nBlockAlign
+            wavHeader.set([(nBlockAlign & 255), (nBlockAlign >> 8) & 255], 32); // nBlockAlign
+            // wBitsPerSample
+            wavHeader.set([(wBitsPerSample & 255), (wBitsPerSample >> 8) & 255], 34); // wBitsPerSample
+            //Subchunk2 ID 
+            //const subChun2kid = "data";
+            wavHeader.set([100, 97, 116, 97], 36); // Subchunk2 ID
+            //data size
+            const subChunk2Size = arrayBuffer.byteLength;
+            wavHeader.set([(subChunk2Size & 255), (subChunk2Size >> 8) & 255, (subChunk2Size >> 16) & 255, (subChunk2Size >> 24) & 255], 40); // Subchunk2 Size
+
+            // 合并文件头和音频数据
+            const wavFile = new Uint8Array(wavHeader.length + arrayBuffer.byteLength);
+            wavFile.set(wavHeader);
+            wavFile.set(new Uint8Array(arrayBuffer), wavHeader.length);
+
+            return wavFile.buffer;
+        }
+		
+		
+		function downloadBlob(blob, fileName) {
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = fileName;
+            link.style.display = 'none';
+            document.body.appendChild(link);   // Firefox 必须挂到 DOM
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);  // 延迟释放，避免下载被中断
+        }
+
+        function downloadMixFile() {
+			const samples = audioArrayBuffer;
+			const length = samples.length;
+			if (length > 0) {
+				var i32 = new Int32Array(length);
+				for (var i = 0; i < length; i++) {
+					i32[i] = samples[i] * 2147483647;
+				}
+				var u8 = new Uint8Array(i32.buffer, i32.byteOffset, i32.byteLength);
+                const wavBuffer = arrayBufferToWav(u8, 32, 48000, 2);
+                const blob = new Blob([wavBuffer], {
+                    type: 'audio/wav'
+                });
+                downloadBlob(blob, 'audio-mix.wav');
+            } else {
+                alert("没有数据要保存!");
+            }
+        }
+    </script>
+</body>
+
+</html>
